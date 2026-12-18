@@ -10,6 +10,10 @@
 #include "common/options.h"
 #include "game/weapons.h"
 
+namespace mercenaries {
+void MapApu();  // src/mercenaries/apu.cpp
+}
+
 namespace game {
 
 namespace {
@@ -134,7 +138,7 @@ const app::GameInfo app::kGame = {
     .load = game::Load,
     .save = game::Save,
     .init = game::Init,
-    .loaded = nullptr,
+    .loaded = mercenaries::MapApu,
     .window = nullptr,
     .message = nullptr,
     .ui = app::DrawUi,
