@@ -257,6 +257,7 @@ XOnlineStartup                                       = 0
 D3D_DeferredTextureState    = 0x298EE0
 D3D_Device                  = 0x299380
 D3D_DirtyFlags              = 0x298ED8
+D3D_FvfShader               = 0
 D3D_IndexData               = 0
 D3D_pDevice                 = 0x299378
 D3D_RenderState             = 0x2990E0
