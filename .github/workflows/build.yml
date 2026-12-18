@@ -1,0 +1,108 @@
+# Builds the Mercenaries APK on a GitHub-hosted Linux runner.
+# Run it from the Actions tab (Run workflow) or push to main. The APK is the "Mercenaries-APK" artifact.
+#
+# default.xbe is never stored in clear text: ci/default.xbe.enc is decrypted with the XBE_KEY secret.
+# Optional secrets for a release signature: KEYSTORE_BASE64, KEYSTORE_PASSWORD, KEY_ALIAS, KEY_PASSWORD
+# (without them the APK is signed with the debug key and still installs).
+name: Build APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      NDK_VERSION: 28.2.13676358
+      CMAKE_VERSION: 3.31.6
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-34" "ndk;$NDK_VERSION" "cmake;$CMAKE_VERSION" >/dev/null
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+
+      - name: Decrypt default.xbe
+        env:
+          XBE_KEY: ${{ secrets.XBE_KEY }}
+        run: |
+          if [ -z "$XBE_KEY" ]; then echo "::error::The XBE_KEY secret is missing"; exit 1; fi
+          mkdir -p assets
+          printf '%s' "$XBE_KEY" > "$RUNNER_TEMP/xbe.key"
+          openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in ci/default.xbe.enc -out assets/default.xbe -pass "file:$RUNNER_TEMP/xbe.key"
+          rm -f "$RUNNER_TEMP/xbe.key"
+          sha1sum assets/default.xbe
+
+      - name: Recompiler
+        run: |
+          sudo apt-get install -y --no-install-recommends ninja-build clang >/dev/null
+          cmake -S tools -B out/build/tools -G Ninja -DCMAKE_BUILD_TYPE=Release \
+                -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build out/build/tools
+
+      - name: Recompile default.xbe
+        run: |
+          SDK=$(head -n1 out/build/tools/sdk_dir.txt)
+          out/build/tools/xbe_recomp config/game.toml --xdk "$SDK/xdk" > recomp.log 2>&1 || { tail -50 recomp.log; exit 1; }
+          tail -5 recomp.log
+          ls generated/game | wc -l
+
+      - name: Release key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then echo "::warning::No release keystore: debug signature"; exit 0; fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          {
+            echo "BLACK_KEYSTORE=$RUNNER_TEMP/release.jks"
+            echo "BLACK_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "BLACK_KEY_ALIAS=$KEY_ALIAS"
+            echo "BLACK_KEY_PASSWORD=$KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+
+      - name: Build APK (the native code takes 30 to 90 minutes)
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon -PversionCode=${{ github.run_number }} -PversionName=1.0.${{ github.run_number }}
+          mv app/build/outputs/apk/release/app-release.apk Mercenaries-Android.apk
+          ls -l Mercenaries-Android.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mercenaries-APK
+          path: Mercenaries-Android.apk
+          if-no-files-found: error
+
+      - name: Build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs
+          path: |
+            recomp.log
+            app/.cxx/**/*.log
+          if-no-files-found: ignore
