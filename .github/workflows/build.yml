@@ -91,6 +91,19 @@ jobs:
           mv app/build/outputs/apk/release/app-release.apk Mercenaries-Android.apk
           ls -l Mercenaries-Android.apk
 
+      - name: Symbol list for crash addresses
+        run: |
+          so=$(find app/build/intermediates/cxx -name libmain.so -path "*arm64-v8a*" | head -n1)
+          nm="$ANDROID_HOME/ndk/$NDK_VERSION/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-nm"
+          "$nm" -n --defined-only "$so" | grep -E ' [tT] ' > libmain.symbols.txt || true
+          wc -l libmain.symbols.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmain-symbols
+          path: libmain.symbols.txt
+          if-no-files-found: ignore
+
       - uses: actions/upload-artifact@v4
         with:
           name: Mercenaries-APK
