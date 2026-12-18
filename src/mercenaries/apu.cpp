@@ -19,7 +19,25 @@ constexpr uint32_t kSampleCounter = 0xFE80200C;
 constexpr uint64_t kSampleRate = 48000;
 }  // namespace
 
+// the DSOUND library's 3D math function pointers (0x2BB0C4...), which DirectSoundUseFullHRTF fills in 0x2A0987 and the
+// console's own DirectSoundCreate would; the host's DirectSoundCreate does neither, so a 3D voice update called through
+// the first one jumped to 0. the same writes as 0x2A0987
+static void InitDsoundTables() {
+    kernel::W32(0x002BB0C4, 0x002A0253);
+    kernel::W32(0x002BB0C8, 0x002A029C);
+    kernel::W32(0x002BB0CC, 0x002A03FF);
+    kernel::W32(0x002BB0D0, 0x002A0495);
+    kernel::W32(0x002BB0D4, 0x002A04E0);
+    kernel::W32(0x002BB0D8, 0x002A05F1);
+    kernel::W32(0x002BB0DC, 0x002A0681);
+    kernel::W32(0x002BB0E0, 0x002A0750);
+    kernel::W32(0x002BB0E4, 0x002A07F2);
+    kernel::W32(0x002BB0E8, 0x002A086B);
+    kernel::W32(0x002BB0EC, 0x00000003);
+}
+
 void MapApu() {
+    InitDsoundTables();
     static std::atomic<bool> done{false};
     if (done.exchange(true)) return;
     void* p = mmap(kernel::g_base + kApuBase, kApuSize, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
