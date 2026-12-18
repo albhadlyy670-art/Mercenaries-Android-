@@ -16,10 +16,12 @@ X86_FUNC(sub_0029E605) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E621) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E642) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E647) { (void)base; Ok(ctx, 2); }
+X86_FUNC(sub_0029E64C) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E67D) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E682) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E687) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E68C) { (void)base; Ok(ctx, 5); }
+X86_FUNC(sub_0029F4BA) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029EE50) { (void)base; Ok(ctx, 2); }
 
 // IDirectSound_CreateSoundStream(this, desc, &stream, outer): the title's audio engine creates its streams through
