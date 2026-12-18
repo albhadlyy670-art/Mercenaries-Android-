@@ -19,3 +19,13 @@ X86_FUNC(sub_0029E647) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029E665) { (void)base; Ok(ctx, 4); }
 X86_FUNC(sub_0029E67D) { (void)base; Ok(ctx, 2); }
 X86_FUNC(sub_0029EE50) { (void)base; Ok(ctx, 2); }
+
+// IDirectSound_CreateSoundStream(this, desc, &stream, outer): the title's audio engine creates its streams through
+// the device, and the library's own version builds a voice on the console's hardware. DirectSoundCreateStream has a
+// host version, which makes the stream the host keeps
+X86_FUNC(sub_0029FC06) {
+    (void)base;
+    kernel::Args a{ctx};
+    uint32_t r = kernel::CallGuest(ctx, 0x29FE37, {a[1], a[2]});
+    kernel::Return(ctx, r, 4);
+}
