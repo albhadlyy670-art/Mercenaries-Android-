@@ -24,7 +24,7 @@ else()
     FetchContent_Declare(xbe_sdk GIT_REPOSITORY https://github.com/TGP482/XboxXBE-Recomp.git
                          GIT_TAG 99078b119b5d5e0d1d6afb1390e29437c0c984c0
                          # release builds drop the runtime's info and warning logs; the bring-up needs them
-                         PATCH_COMMAND sed -i "s/lv < Level::Error) return;/lv < Level::Info) return;/" runtime/core/log.cpp)
+                         PATCH_COMMAND sh ${REPO}/ci/patch-sdk.sh)
     FetchContent_MakeAvailable(xbe_sdk)
     set(SDK ${xbe_sdk_SOURCE_DIR})
 endif()
