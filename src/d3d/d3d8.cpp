@@ -130,6 +130,13 @@ void AddRef(X86Context& ctx, uint32_t res) {
 void Release(X86Context& ctx, uint32_t res) {
     if (!res) return;
 #if HAS_D3D_InternalRelease
+    // the guest free path hands the header to the title's heap, which crashes on a header the host or the device made; a leak is cheaper
+    uint32_t c = R32(res);
+    if ((c & kInternalRefs) == kInternalRef && !(c & kTitleRefs)) {
+        LOG_FIRST(8, "d3d: not freeing resource %08X (%08X)", res, c);
+        W32(res, c + 1);
+        return;
+    }
     GUEST_CALL(D3D_InternalRelease, ctx, {res});
 #else
     (void)ctx;
