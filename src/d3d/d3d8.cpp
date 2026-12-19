@@ -593,6 +593,8 @@ HLE_STDCALL(D3DDevice_SetRenderTarget, 2) {
     Release(ctx, old_zs);
     g_state.rt = SurfaceOf(rt);
     g_state.zs = SurfaceOf(zs);
+    LOG_FIRST(40, "d3d: SetRenderTarget %08X (fmt %08X size %08X) depth %08X", rt, rt ? R32(rt + kContainerFormat) : 0,
+              rt ? R32(rt + kContainerSize) : 0, zs);
     // SetRenderTarget resets the viewport to the whole target
     uint32_t w;
     uint32_t h;
@@ -862,6 +864,14 @@ HLE_STDCALL(D3DDevice_SetTexture, 2) {
     SetDev(kDevTextures + stage * 4, tex);
     if (!same) Release(ctx, old);
     g_state.textures[stage] = tex;
+    if (tex) {
+        static std::unordered_set<uint32_t> seen;
+        uint32_t f = R32(tex + kContainerFormat);
+        uint32_t key = (f >> 8 & 0xFF) | (f & 0xF0000000);
+        if (seen.size() < 40 && seen.insert(key).second)
+            LOGR("d3d: texture format %02X (container %08X size %08X common %08X) first seen at %08X", f >> 8 & 0xFF, f,
+                 R32(tex + kContainerSize), R32(tex), tex);
+    }
     W32(kDirtyFlags, R32(kDirtyFlags) | XDK_DirtyFlags_Texture);
     return 0;
 }

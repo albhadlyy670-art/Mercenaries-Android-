@@ -22,7 +22,9 @@ else()
     # pinned: the SDK's main moved to game code built into a DLL at first start (Windows), which this port's
     # recompiler step and libmain.so do not take; this is the commit v1.5.0 was built with
     FetchContent_Declare(xbe_sdk GIT_REPOSITORY https://github.com/TGP482/XboxXBE-Recomp.git
-                         GIT_TAG 99078b119b5d5e0d1d6afb1390e29437c0c984c0)
+                         GIT_TAG 99078b119b5d5e0d1d6afb1390e29437c0c984c0
+                         # release builds drop the runtime's info and warning logs; the bring-up needs them
+                         PATCH_COMMAND sed -i "s/lv < Level::Error) return;/lv < Level::Info) return;/" runtime/core/log.cpp)
     FetchContent_MakeAvailable(xbe_sdk)
     set(SDK ${xbe_sdk_SOURCE_DIR})
 endif()
