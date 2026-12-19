@@ -129,20 +129,12 @@ void AddRef(X86Context& ctx, uint32_t res) {
 }
 void Release(X86Context& ctx, uint32_t res) {
     if (!res) return;
-#if HAS_D3D_InternalRelease
-    // the guest free path hands the header to the title's heap, which crashes on a header the host or the device made; a leak is cheaper
-    uint32_t c = R32(res);
-    if ((c & kInternalRefs) == kInternalRef && !(c & kTitleRefs)) {
-        LOG_FIRST(8, "d3d: not freeing resource %08X (%08X)", res, c);
-        W32(res, c + 1);
-        return;
-    }
-    GUEST_CALL(D3D_InternalRelease, ctx, {res});
+#if 0
 #else
     (void)ctx;
-    // the library frees a resource nothing holds any more; without its function the memory stays
+    // the guest free path hands headers to the title's heap and crashes on them, so nothing is freed: the memory stays
     auto drop = [](uint32_t r) {
-        W32(r, R32(r) - kInternalRef);
+        if (R32(r) & kInternalRefs) W32(r, R32(r) - kInternalRef);
         bool unheld = !(R32(r) & (kInternalRefs | kTitleRefs));
         if (unheld) LOG_FIRST(8, "d3d: resource %08X is not freed, the image has no D3D_InternalRelease", r);
     };
