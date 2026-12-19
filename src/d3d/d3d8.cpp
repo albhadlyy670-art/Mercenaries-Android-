@@ -19,6 +19,14 @@
 #include "xdk/hle.h"
 #include "xdk/layout.h"
 
+// release builds drop info logs; the d3d bring-up needs them in the log file
+#undef LOG_FIRST
+#define LOG_FIRST(n, ...)                                                   \
+    do {                                                                    \
+        static std::atomic<int> _c{0};                                      \
+        if (_c.fetch_add(1, std::memory_order_relaxed) < (n)) LOGR(__VA_ARGS__); \
+    } while (0)
+
 using namespace kernel;
 
 // configs written before the SDK knew the name
@@ -879,6 +887,7 @@ HLE_STDCALL(D3DDevice_DeleteVertexShader, 1) {
 HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t h = a[0];
+    LOG_FIRST(40, "d3d: SetVertexShader %08X", h);
     g_state.vs_handle = h;
     g_state.vs = nullptr;
     if (h & 1) {
@@ -1016,6 +1025,7 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
 HLE_STDCALL(D3DDevice_DrawVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     SyncDeferred();
+    LOG_FIRST(60, "d3d: DrawVertices prim %u start %u count %u vs %08X (%s) stream0 %08X/%u", a[0], a[1], a[2], g_state.vs_handle, g_state.vs ? "host" : "fvf", g_state.streams[0].vb, g_state.streams[0].stride);
     if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
     return 0;
 }
@@ -1024,6 +1034,7 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     SyncDeferred();
     const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
+    LOG_FIRST(60, "d3d: DrawIndexed prim %u count %u vs %08X (%s) stream0 %08X/%u idx %08X", a[0], a[1], g_state.vs_handle, g_state.vs ? "host" : "fvf", g_state.streams[0].vb, g_state.streams[0].stride, a[2]);
     if (g_backend) g_backend->Draw(g_state, a[0], 0, a[1], indices);
     return 0;
 }
@@ -1067,6 +1078,7 @@ void DrawUp(uint32_t prim, uint32_t count, const void* vertices, uint32_t stride
     SyncDeferred();
     auto stream = g_state.streams[0];
     g_state.streams[0] = {UpVertices(vertices, count * stride), stride};
+    LOG_FIRST(60, "d3d: DrawUP prim %u count %u stride %u vs %08X (%s)", prim, count, stride, g_state.vs_handle, g_state.vs ? "host" : "fvf");
     g_backend->Draw(g_state, prim, 0, count, nullptr);
     g_state.streams[0] = stream;
 }

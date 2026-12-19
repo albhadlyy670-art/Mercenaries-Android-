@@ -1,3 +1,4 @@
+#include <atomic>
 // The Vulkan backend on a thread of its own. The title's render thread records each call with what the console
 // takes at call time (state changes, resource headers, indices, rects) and goes on; vertex, texture and surface memory
 // are read when the draw runs, as the console's GPU reads them after the call returns. The XDK's fences, busy checks
@@ -21,6 +22,14 @@
 #include "gpu/backend.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
+
+// release builds drop info logs; the d3d bring-up needs them in the log file
+#undef LOG_FIRST
+#define LOG_FIRST(n, ...)                                                   \
+    do {                                                                    \
+        static std::atomic<int> _c{0};                                      \
+        if (_c.fetch_add(1, std::memory_order_relaxed) < (n)) LOGR(__VA_ARGS__); \
+    } while (0)
 
 namespace gpu {
 
