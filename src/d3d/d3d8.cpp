@@ -936,11 +936,26 @@ HLE_FASTCALL(D3DDevice_SetVertexShaderConstantNotInlineFast, 1) {
     return 0;
 }
 
+
+// bring-up: the guest's vertex shader record, dwords in rows of 8
+static void DumpShaderRecord(const char* what, uint32_t handle, uint32_t addr, uint32_t dwords) {
+    static std::atomic<int> n{0};
+    if (n.fetch_add(1) >= 6) return;
+    uint32_t rec = handle & ~1u;
+    LOGR("d3d: %s record %08X at %u", what, rec, addr);
+    for (uint32_t i = 0; i < dwords; i += 8) {
+        LOGR("d3d:   +%03X %08X %08X %08X %08X %08X %08X %08X %08X", i * 4, R32(rec + i * 4), R32(rec + i * 4 + 4),
+             R32(rec + i * 4 + 8), R32(rec + i * 4 + 12), R32(rec + i * 4 + 16), R32(rec + i * 4 + 20),
+             R32(rec + i * 4 + 24), R32(rec + i * 4 + 28));
+    }
+}
 HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+    DumpShaderRecord("Load", a[0], a[1], 96);
     LOG_FIRST(4, "d3d: LoadVertexShader %08X at %u is not supported", a[0], a[1]);
     return 0;
 }
 HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
+    DumpShaderRecord("Select", a[0], a[1], 96);
     LOG_FIRST(4, "d3d: SelectVertexShader %08X at %u is not supported", a[0], a[1]);
     return 0;
 }
