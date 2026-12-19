@@ -180,7 +180,8 @@ uint32_t NewSurface(uint32_t w, uint32_t h, uint32_t fmt, uint32_t bpp) {
     uint32_t pitch = (w * bpp + 63) & ~63u;
     uint32_t data = mem::AllocContiguous(pitch * h, 0, 0xFFFFFFFF, 0x1000);
     uint32_t hdr = mem::AllocSystem(kSurfaceBytes);
-    W32(hdr + kResCommon, 0x000D0001);  // surface, one reference, one internal reference held by the device
+    // surface, two references (one is the host's own, so the title's releases never free memory its heap did not allocate), one internal reference held by the device
+    W32(hdr + kResCommon, 0x000D0002);
     W32(hdr + kResData, mem::PhysicalFromVirtual(data));
     W32(hdr + kResLock, 0);
     W32(hdr + kContainerFormat, 0x00010021 | (fmt << 8));  // dma A, 2D, one level
