@@ -157,6 +157,93 @@ void Release(X86Context& ctx, uint32_t res) {
 
 void Walk(uint32_t end);
 
+// the console's transform program memory, 136 instructions, and constant memory, as the title's own hardware
+// commands fill them: 1E9C and 1EA4 set the load slots, B00 and B80 stream the data after them
+constexpr uint32_t kProgDwords = 136 * 4;
+uint32_t g_prog_mem[kProgDwords];
+uint32_t g_prog_pos = 0;
+uint32_t g_const_pos = 0;
+uint32_t g_sel_rec = 0;   // the program the title selected, 0 when it uses a fixed format or a created shader
+uint32_t g_sel_addr = 0;
+
+bool ApplyProgramMethod(uint32_t m, uint32_t v) {
+    if (m == 0x1E9C) {
+        g_prog_pos = v * 4;
+    } else if (m == 0x1EA4) {
+        g_const_pos = v * 4;
+    } else if (m >= 0xB00 && m < 0xB80) {
+        if (g_prog_pos < kProgDwords) g_prog_mem[g_prog_pos] = v;
+        g_prog_pos++;
+    } else if (m >= 0xB80 && m < 0xC00) {
+        uint32_t r = g_const_pos / 4;
+        if (r < kVsConstants) std::memcpy(&g_state.vsc[r][g_const_pos & 3], &v, 4);
+        g_const_pos++;
+    } else {
+        return false;
+    }
+    return true;
+}
+
+// the shader of a selected program: its instructions up to the one marked final, its inputs from the record's
+// attribute table (offset at 18 and format at 1C of each 16 bytes from 18), the format is the D3DVSDT type
+std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t stride) {
+    static std::map<uint64_t, std::shared_ptr<gpu::VertexShader>> cache;
+    if (!g_sel_rec || g_sel_addr >= 136) return nullptr;
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint32_t v) { h = (h ^ v) * 1099511628211ull; };
+    std::vector<uint32_t> prog;
+    for (uint32_t i = g_sel_addr; i < 136; i++) {
+        const uint32_t* in = &g_prog_mem[i * 4];
+        prog.insert(prog.end(), in, in + 4);
+        if (in[3] & 1) break;
+    }
+    for (uint32_t v : prog) mix(v);
+    mix(stride);
+    uint32_t rec = g_sel_rec & ~1u;
+    for (uint32_t r = 0; r < 16; r++) {
+        mix(R32(rec + 0x18 + r * 16));
+        mix(R32(rec + 0x1C + r * 16));
+    }
+    auto it = cache.find(h);
+    if (it != cache.end()) return it->second;
+    bool empty = true;
+    for (uint32_t v : prog) empty = empty && !v;
+    if (empty) return nullptr;  // not loaded yet, nothing to run
+    auto vs = std::make_shared<gpu::VertexShader>();
+    vs->handle = g_sel_rec;
+    vs->program = prog;
+    vs->program_type = 0x2078;
+    for (uint32_t r = 0; r < 16; r++) {
+        uint32_t fmt = R32(rec + 0x1C + r * 16);
+        if (fmt != 2 && fmt != 0) vs->inputs[r] = {0, R32(rec + 0x18 + r * 16), fmt};
+    }
+    vs->stream_stride[0] = stride;
+    LOGR("d3d: selected program at %u, %zu instructions, stride %u", g_sel_addr, prog.size() / 4, stride);
+    cache[h] = vs;
+    return vs;
+}
+
+struct SelectedScope {
+    std::shared_ptr<gpu::VertexShader> saved;
+    uint32_t handle = 0;
+    bool on = false;
+    SelectedScope() {
+        auto vs = SelectedShader(g_state.streams[0].stride);
+        if (!vs) return;
+        saved = g_state.vs;
+        handle = g_state.vs_handle;
+        g_state.vs = vs;
+        g_state.vs_handle = g_sel_rec | 1;
+        on = true;
+    }
+    ~SelectedScope() {
+        if (!on) return;
+        g_state.vs = saved;
+        g_state.vs_handle = handle;
+    }
+};
+
+
 // Hardware commands a caller still pushes go to a scratch buffer, rewound at every request once Walk has read it
 uint32_t ScratchPush(uint32_t bytes = 0) {
     Walk(Dev(kDevPush));
@@ -888,6 +975,7 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     uint32_t h = a[0];
     LOG_FIRST(40, "d3d: SetVertexShader %08X", h);
+    g_sel_rec = 0;
     g_state.vs_handle = h;
     g_state.vs = nullptr;
     if (h & 1) {
@@ -950,13 +1038,27 @@ static void DumpShaderRecord(const char* what, uint32_t handle, uint32_t addr, u
     }
 }
 HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
     DumpShaderRecord("Load", a[0], a[1], 96);
-    LOG_FIRST(4, "d3d: LoadVertexShader %08X at %u is not supported", a[0], a[1]);
+    // the record keeps the program as hardware commands, 0C dwords of them from 114
+    uint32_t rec = (a[0] & ~1u);
+    g_prog_pos = a[1] * 4;
+    uint32_t n = R32(rec + 0xC);
+    for (uint32_t p = 0; p < n && n < 0x400;) {
+        uint32_t head = R32(rec + 0x114 + p * 4);
+        uint32_t method = head & 0x1FFC;
+        uint32_t cnt = (head >> 18) & 0x7FF;
+        p++;
+        for (uint32_t i = 0; i < cnt && p < n; i++, p++) ApplyProgramMethod(head & 0x40000000 ? method : method + i * 4, R32(rec + 0x114 + p * 4));
+    }
     return 0;
 }
 HLE_STDCALL(D3DDevice_SelectVertexShader, 2) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
     DumpShaderRecord("Select", a[0], a[1], 96);
-    LOG_FIRST(4, "d3d: SelectVertexShader %08X at %u is not supported", a[0], a[1]);
+    g_sel_rec = a[0];
+    g_sel_addr = a[1];
+    g_state.vs_handle = a[0];
     return 0;
 }
 HLE_STDCALL(D3DDevice_SetShaderConstantMode, 1) { return 0; }
@@ -1040,6 +1142,8 @@ HLE_STDCALL(D3DDevice_SetPixelShaderConstant, 3) {
 HLE_STDCALL(D3DDevice_DrawVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     SyncDeferred();
+    Walk(Dev(kDevPush));
+    SelectedScope selected;
     LOG_FIRST(60, "d3d: DrawVertices prim %u start %u count %u vs %08X (%s) stream0 %08X/%u", a[0], a[1], a[2], g_state.vs_handle, g_state.vs ? "host" : "fvf", g_state.streams[0].vb, g_state.streams[0].stride);
     if (g_backend) g_backend->Draw(g_state, a[0], a[1], a[2], nullptr);
     return 0;
@@ -1049,6 +1153,8 @@ HLE_STDCALL(D3DDevice_DrawIndexedVertices, 3) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     SyncDeferred();
     const uint8_t* indices = a[2] ? static_cast<const uint8_t*>(HostPtr(a[2])) : nullptr;
+    Walk(Dev(kDevPush));
+    SelectedScope selected;
     LOG_FIRST(60, "d3d: DrawIndexed prim %u count %u vs %08X (%s) stream0 %08X/%u idx %08X", a[0], a[1], g_state.vs_handle, g_state.vs ? "host" : "fvf", g_state.streams[0].vb, g_state.streams[0].stride, a[2]);
     if (g_backend) g_backend->Draw(g_state, a[0], 0, a[1], indices);
     return 0;
@@ -1142,6 +1248,7 @@ void EndPrimitive() {
     static std::vector<float> packed;
     uint32_t prim = g_im_prim;
     uint32_t count = uint32_t(g_im_vertices.size() / kImFloats);
+    SelectedScope selected;
     uint32_t handle = g_state.vs_handle;
     g_im_prim = 0;
     if (!prim || !count) return;
@@ -1183,6 +1290,7 @@ void ApplyImmediateMethod(uint32_t m, uint32_t v) {
     float* a = g_im_attr;
     bool last = true;  // the slot's last component
     std::memcpy(&f, &v, 4);
+    if (ApplyProgramMethod(m, v)) return;
     if (m == kMBeginEnd) {  // 0 ends
         if (v) {
             g_im_prim = v;
@@ -1280,6 +1388,7 @@ HLE_STDCALL(D3DDevice_EndPush, 1) {
             uint32_t v = R32(p);
             if (m == kMInlineArray) {
                 if (prim) vertices.push_back(v);
+            } else if (ApplyProgramMethod(m, v)) {
             } else if (m != kMBeginEnd) {
                 if (m >> 2 < g_state.simple.size()) g_state.simple[m >> 2] = v;
             } else if (v) {
